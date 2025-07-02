@@ -5,8 +5,9 @@
 
 ### 😇 About Me
 
-- 💻 I am a Software Developer at Temenos 
+- 💻 I am a  Software Developer at Vigocare 
 - 💻 Practising DSA by following Neetcode
+- Learning currently AI 
 - Proficient in Swift and developing IOS applications.
 - Currently learning advanced  concepts like Swift UI and Combine 
 <!---- 🌱  I’m currently learning **Devops** and **Go** -->
