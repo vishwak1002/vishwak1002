@@ -1,0 +1,14 @@
+name: SwiftLint PR gate
+
+on:
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  swiftlint:
+    name: SwiftLint
+    uses: ./.github/workflows/reusable-swiftlint.yml

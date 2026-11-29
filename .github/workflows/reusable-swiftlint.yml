@@ -1,0 +1,119 @@
+name: Reusable SwiftLint
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Find Swift changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      files: ${{ steps.files.outputs.paths }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '2' }}
+          persist-credentials: false
+      - name: Select tracked Swift files
+        id: files
+        env:
+          EVENT: ${{ github.event_name }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+
+          event = os.environ["EVENT"]
+          if event == "workflow_dispatch":
+              changed = git("ls-files", "-z", "--", "*.swift")
+          else:
+              base = os.environ["MERGE_GROUP_BASE"] if event == "merge_group" else "HEAD^1"
+              diff = ("diff", "--name-only", "-z", base, "HEAD")
+              configs = git(*diff, "--", "*.swiftlint.yml", "*.swiftlint.yaml")
+              if configs:
+                  changed = git("ls-files", "-z", "--", "*.swift")
+              else:
+                  changed = git(*diff, "--diff-filter=ACMRT", "--", "*.swift")
+
+          paths = [os.fsdecode(path) for path in changed.split(b"\0") if path]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"paths={json.dumps(paths)}", file=output)
+          print(f"{len(paths)} tracked Swift files selected.")
+          PY
+
+  lint:
+    name: Lint Swift
+    needs: changes
+    if: needs.changes.outputs.files != '[]'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Run strict SwiftLint
+        env:
+          SWIFT_FILES: ${{ needs.changes.outputs.files }}
+        run: |
+          swiftlint version
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          groups = {}
+          for filename in json.loads(os.environ["SWIFT_FILES"]):
+              path = Path(filename)
+              if not path.is_file() or path.is_symlink():
+                  raise SystemExit(f"Expected a regular Swift file: {filename!r}")
+              # Use the highest config for each project so SwiftLint can apply its nested rules.
+              root = next(
+                  (parent for parent in reversed(path.parents)
+                   if (parent / ".swiftlint.yml").is_file()),
+                  Path("."),
+              )
+              groups.setdefault(root, []).append(str(path.relative_to(root)))
+
+          for root, paths in groups.items():
+              subprocess.run(
+                  ["swiftlint", "lint", "--strict", "--force-exclude",
+                   "--reporter", "github-actions-logging", "--", *paths],
+                  cwd=root,
+                  check=True,
+              )
+          PY
+
+  required:
+    name: Required
+    needs: [changes, lint]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SCAN_RESULT: ${{ needs.changes.result }}
+      LINT_RESULT: ${{ needs.lint.result }}
+      SWIFT_FILES: ${{ needs.changes.outputs.files }}
+    steps:
+      - name: Require a successful check
+        run: |
+          if [[ "$SCAN_RESULT" != success ]]; then
+            exit 1
+          fi
+          if [[ "$LINT_RESULT" == success ]]; then
+            exit 0
+          fi
+          if [[ "$LINT_RESULT" == skipped && "$SWIFT_FILES" == '[]' ]]; then
+            echo "No Swift files selected for lint."
+            exit 0
+          fi
+          exit 1
