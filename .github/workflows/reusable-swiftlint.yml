@@ -60,6 +60,11 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Install SwiftLint if needed
+        run: |
+          if ! command -v swiftlint >/dev/null; then
+            brew install swiftlint
+          fi
       - name: Run strict SwiftLint
         env:
           SWIFT_FILES: ${{ needs.changes.outputs.files }}
